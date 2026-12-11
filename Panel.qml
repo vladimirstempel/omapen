@@ -203,22 +203,44 @@ Panel {
   function paste(input, primary) {
     if (pasteProc.running) return
     pasteProc.target = input
+    // The clipboard is read in the background, so remember the field as it
+    // was when the paste key was pressed. The reply only lands if the field
+    // still looks the same.
+    pasteProc.before = {
+      text: input.text,
+      start: input.selectionStart,
+      end: input.selectionEnd,
+      cursor: input.cursorPosition
+    }
     pasteProc.command = primary ? [root.cli, "paste", "--primary"] : [root.cli, "paste"]
     pasteProc.running = true
   }
 
   function pasted(text) {
     var input = pasteProc.target
+    var before = pasteProc.before
     pasteProc.target = null
-    if (!input || text === "") return
+    pasteProc.before = null
+    if (!input || !before || text === "") return
+    // Typing, clicking or selecting while the clipboard was read means the
+    // paste no longer belongs where it was asked for, so it is dropped.
+    if (input.text !== before.text || input.selectionStart !== before.start
+        || input.selectionEnd !== before.end || input.cursorPosition !== before.cursor) {
+      root.errorText = "The field changed while the clipboard was read, so nothing was pasted"
+      return
+    }
     if (input.singleLine) text = text.replace(/\s*\n\s*/g, " ")
-    if (input.selectionStart !== input.selectionEnd) input.remove(input.selectionStart, input.selectionEnd)
-    var room = (input.maximumLength > 0 ? input.maximumLength : root.maxTextLength) - input.length
+    // The selection is replaced, so its length counts as room, but nothing is
+    // removed until the text is known to fit.
+    var limit = input.maximumLength > 0 ? input.maximumLength : root.maxTextLength
+    var room = limit - (input.length - (before.end - before.start))
     if (text.length > room) {
       root.errorText = "That is more text than this field takes, so it was not pasted"
       return
     }
-    input.insert(input.cursorPosition, text)
+    var at = before.start !== before.end ? before.start : before.cursor
+    if (before.start !== before.end) input.remove(before.start, before.end)
+    input.insert(at, text)
   }
 
   function presetShortcut(event) {
@@ -331,6 +353,7 @@ Panel {
   Process {
     id: pasteProc
     property var target: null
+    property var before: null
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.pasted(String(text || ""))
